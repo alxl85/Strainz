@@ -1,0 +1,29 @@
+// Str@!nz website settings. Edit the values marked EDIT on GitHub, then commit:
+// Cloudflare rebuilds and redeploys on its own.
+{
+  "name": "strainz",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "MODE": "public",
+    "DATA_REPO": "alxl85/strainz-data",            // EDIT if your data repo has another name
+    "STORE_URL": "https://strainz-store.dacut.workers.dev"  // EDIT to your store site's address
+  },
+  "env": {
+    // The store tools site: same code, deployed with  npx wrangler deploy --env store
+    "store": {
+      "name": "strainz-store",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        "MODE": "store",
+        "DATA_REPO": "alxl85/strainz-data",          // EDIT to match the line above
+        "STORE_URL": "",
+        "ACCESS_TEAM": "",                          // EDIT: your Zero Trust team name (the part before .cloudflareaccess.com)
+        "ACCESS_AUD": ""                            // EDIT: the Application Audience (AUD) tag from Access
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "admins": [
+    "you@example.com"
+  ],
+  "stores": {
+    "manager@example-store.com": [
+      "house-of-dank-new-buffalo"
+    ]
+  }
+}
