@@ -256,14 +256,14 @@
 <div class="overlay" id="ovMerge" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mergeTitle" id="mergeSheet"></div></div>
 <div class="overlay" id="ovMatch" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="matchTitle" id="matchSheet"></div></div>
 <div class="overlay" id="ovSync" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
-  <div class="sheet-head"><div><h2 id="syncTitle">🔗 Website sync</h2><div class="muted">Every hour a bot copies the board to your private GitHub data repo, and your website reads it from there.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>
+  <div class="sheet-head"><div><h2 id="syncTitle">🔗 Website sync</h2><div class="muted">Every hour a bot sends the board to your website, so shoppers and stores see the latest strains, prices and research.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>
   <div id="syncStatus" class="sec"></div>
-  <div class="sec"><h4>GitHub connection</h4>
-    <div class="field"><label for="syncRepo">Data repo (owner/name)</label><input id="syncRepo" type="text" placeholder="alxl85/strainz-data" autocomplete="off" spellcheck="false"></div>
-    <div class="field"><label for="syncToken">GitHub token</label><input id="syncToken" type="password" placeholder="Paste a new token to save or replace it" autocomplete="off" spellcheck="false"></div>
+  <div class="sec"><h4>Your website</h4>
+    <div class="field"><label for="syncUrl">Public site address</label><input id="syncUrl" type="url" placeholder="https://strainz.dacut.workers.dev" autocomplete="off" spellcheck="false"></div>
     <div class="muted" id="syncSaved" style="margin-bottom:8px"></div>
-    <div class="muted" style="margin-bottom:10px">Use a fine-grained token with access to only the data repo and <b>Contents: Read and write</b>. It's stored where only you and your bots can read it, and it's never shown here again.</div>
-    <div class="row"><button class="btn primary" id="btnSyncSave">Save</button><button class="btn" id="btnSyncForget">Remove token</button></div>
+    <div id="syncNewKey" hidden class="verdict over" style="margin-bottom:10px"></div>
+    <div class="row"><button class="btn primary" id="btnSyncSave">Save address</button><button class="btn" id="btnSyncKey">Make a new sync key</button></div>
+    <div class="muted" style="margin-top:10px">The sync key is a password shared by this app and your website. After you make one, copy it into Cloudflare as the <b>INGEST_KEY</b> secret on the <b>strainz</b> Worker. It's stored where only you and your bots can read it.</div>
   </div>
 </div></div>
 <div class="overlay" id="ovDetail" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName" id="detail"></div></div>
@@ -1076,31 +1076,38 @@
   function renderSync(){
     var st = syncStat, h;
     if(!st) h = '<div class="muted">No sync has run yet.</div>';
-    else h = '<div class="stat"><div><b>' + (st.ok ? (st.committed ? "✓" : "✓") : "⚠") + '</b><span>' + esc(st.ok ? (st.committed ? "Sent new data" : "Already up to date") : "Last sync failed") + '</span></div><div><b>' + esc(st.at ? niceDate(st.at) : "—") + '</b><span>last run</span></div>' + (st.strains ? '<div><b>' + esc(String(st.strains)) + '</b><span>strains sent</span></div>' : '') + '</div>' + (st.error ? '<div class="verdict over">' + esc(st.error) + '</div>' : '');
+    else h = '<div class="stat"><div><b>' + (st.ok ? "✓" : "⚠") + '</b><span>' + esc(st.ok ? "Last sync worked" : "Last sync failed") + '</span></div><div><b>' + esc(st.at ? niceDate(st.at) : "—") + '</b><span>last run</span></div>' + (st.strains ? '<div><b>' + esc(String(st.strains)) + '</b><span>strains sent</span></div>' : '') + '</div>' + (st.error ? '<div class="verdict over">' + esc(st.error) + '</div>' : '');
     $("syncStatus").innerHTML = '<h4>Status</h4>' + h;
-    var tok = syncSecret && syncSecret.token;
-    $("syncSaved").textContent = tok ? "A token is saved (ends in …" + String(tok).slice(-4) + ")." + (syncSecret.savedAt ? " Saved " + niceDate(syncSecret.savedAt) + "." : "") : "No token saved yet.";
-    if(document.activeElement !== $("syncRepo")) $("syncRepo").value = syncSecret && syncSecret.repo || "alxl85/strainz-data";
+    var k = syncSecret && syncSecret.key;
+    $("syncSaved").textContent = (syncSecret && syncSecret.url ? "Sending to " + syncSecret.url + ". " : "No website address saved yet. ") + (k ? "A sync key is saved (ends in …" + String(k).slice(-4) + ")." : "No sync key yet.");
+    if(document.activeElement !== $("syncUrl")) $("syncUrl").value = syncSecret && syncSecret.url || "https://strainz.dacut.workers.dev";
   }
   function watchSync(){
     if(syncWatching) return; syncWatching = true;
-    db.doc("secrets/github").onSnapshot(function(snap){ syncSecret = snap.exists ? (snap.data() || {}) : null; if(!$("ovSync").hidden) renderSync(); }, function(){});
+    db.doc("secrets/website").onSnapshot(function(snap){ syncSecret = snap.exists ? (snap.data() || {}) : null; if(!$("ovSync").hidden) renderSync(); }, function(){});
     db.doc("settings/syncStatus").onSnapshot(function(snap){ syncStat = snap.exists ? (snap.data() || {}) : null; if(!$("ovSync").hidden) renderSync(); }, function(){});
   }
-  $("btnSync").addEventListener("click", function(){ if(!adminView()) return; $("ovAdmin").hidden = true; watchSync(); renderSync(); $("ovSync").hidden = false; });
+  function cleanUrl(){ var u = $("syncUrl").value.trim().replace(/\/+$/, ""); return /^https:\/\/[\w.-]+(:\d+)?$/.test(u) ? u : ""; }
+  $("btnSync").addEventListener("click", function(){ if(!adminView()) return; $("ovAdmin").hidden = true; $("syncNewKey").hidden = true; watchSync(); renderSync(); $("ovSync").hidden = false; });
   $("btnSyncSave").addEventListener("click", function(){
-    var repo = $("syncRepo").value.trim(), tok = $("syncToken").value.trim();
-    if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){ toast("Enter the repo as owner/name, like alxl85/strainz-data."); return; }
+    var u = cleanUrl(); if(!u){ toast("Enter the address like https://strainz.dacut.workers.dev"); return; }
     var cur = syncSecret || {};
-    if(!tok && !cur.token){ toast("Paste a GitHub token first."); return; }
-    var next = { repo: repo, token: tok || cur.token, savedAt: tok ? new Date().toISOString() : (cur.savedAt || new Date().toISOString()) };
-    db.doc("secrets/github").set(next).then(function(){ $("syncToken").value = ""; toast(tok ? "Saved. The next hourly sync will use it." : "Repo saved."); })
-      .catch(function(){ toast("Couldn't save. Try again."); });
+    db.doc("secrets/website").set({ url: u, key: cur.key || "", savedAt: new Date().toISOString() }).then(function(){ toast("Address saved."); }).catch(function(){ toast("Couldn't save. Try again."); });
   });
-  $("btnSyncForget").addEventListener("click", function(){
-    if(!syncSecret || !confirm("Remove the saved GitHub token? Website sync stops until you add one again.")) return;
-    db.doc("secrets/github").set({ repo: syncSecret.repo || "", token: "", savedAt: new Date().toISOString() }).then(function(){ toast("Token removed."); }).catch(function(){ toast("Couldn't remove it. Try again."); });
+  $("btnSyncKey").addEventListener("click", function(){
+    var u = cleanUrl(); if(!u){ toast("Enter your site address first."); return; }
+    var cur = syncSecret || {};
+    if(cur.key && !confirm("Make a new sync key? The old one stops working, so you'll need to update INGEST_KEY in Cloudflare too.")) return;
+    var bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+    var key = Array.prototype.map.call(bytes, function(b){ return ("0" + b.toString(16)).slice(-2); }).join("");
+    db.doc("secrets/website").set({ url: u, key: key, savedAt: new Date().toISOString() }).then(function(){
+      var box = $("syncNewKey"); box.hidden = false;
+      box.innerHTML = '<b>New sync key</b><div class="mono" style="word-break:break-all;margin:6px 0" id="syncKeyText"></div><div class="row"><button class="btn" id="btnCopyKey">Copy</button></div><div class="muted" style="margin-top:6px">Paste it in Cloudflare → Workers &amp; Pages → strainz → Settings → Variables and Secrets → Add → Secret, name <b>INGEST_KEY</b>. It isn\'t shown again after you close this.</div>';
+      $("syncKeyText").textContent = key;
+      $("btnCopyKey").onclick = function(){ (navigator.clipboard ? navigator.clipboard.writeText(key) : Promise.reject()).then(function(){ toast("Copied."); }).catch(function(){ toast("Select the key and copy it."); }); };
+    }).catch(function(){ toast("Couldn't save the key. Try again."); });
   });
+
   $("viewAsUser").addEventListener("change", function(e){ setViewAsUser(e.target.checked); });
   $("btnBackAdmin").addEventListener("click", function(){ setViewAsUser(false); });
   $("btnStores").addEventListener("click", function(){ $("ovAdmin").hidden = true; renderStoreAdmin(); $("ovStores").hidden = false; });

@@ -1,15 +1,17 @@
 // Str@!nz website settings. Edit the values marked EDIT on GitHub, then commit:
-// Cloudflare rebuilds and redeploys on its own.
+// Cloudflare rebuilds and redeploys both sites on its own.
 {
   "name": "strainz",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": false,
+  "kv_namespaces": [
+    { "binding": "DATA", "id": "PASTE_KV_NAMESPACE_ID" }     // EDIT: the ID of your "strainz-data" KV namespace
+  ],
   "vars": {
     "MODE": "public",
-    "DATA_REPO": "alxl85/strainz-data",            // EDIT if your data repo has another name
-    "STORE_URL": "https://strainz-store.dacut.workers.dev"  // EDIT to your store site's address
+    "STORE_URL": "https://strainz-store.dacut.workers.dev"     // EDIT if your store site has another address
   },
   "env": {
     // The store tools site: same code, deployed with  npx wrangler deploy --env store
@@ -17,12 +19,21 @@
       "name": "strainz-store",
       "workers_dev": true,
       "preview_urls": false,
+      "kv_namespaces": [
+        { "binding": "DATA", "id": "PASTE_KV_NAMESPACE_ID" }   // EDIT: the same ID as above
+      ],
       "vars": {
         "MODE": "store",
-        "DATA_REPO": "alxl85/strainz-data",          // EDIT to match the line above
         "STORE_URL": "",
-        "ACCESS_TEAM": "",                          // EDIT: your Zero Trust team name (the part before .cloudflareaccess.com)
-        "ACCESS_AUD": ""                            // EDIT: the Application Audience (AUD) tag from Access
+        "ACCESS_TEAM": "",            // EDIT: your Zero Trust team name (the part before .cloudflareaccess.com)
+        "ACCESS_AUD": "",             // EDIT: the Application Audience (AUD) tag from Access
+        // Who can use the store tools. Each store email gets one or more store ids (see README).
+        "STORE_USERS": {
+          "admins": ["you@example.com"],                        // EDIT: your email
+          "stores": {
+            "manager@example-store.com": ["house-of-dank-new-buffalo"]
+          }
+        }
       }
     }
   }

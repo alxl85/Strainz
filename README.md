@@ -1,57 +1,55 @@
 # Str@!nz website
 
-Two sites from this one repo, both free on Cloudflare:
+Two sites from this one repo, both on Cloudflare's free plan:
 
 - **strainz** — the public site for shoppers: strain board, research, new drops, deals, where to buy. No login.
 - **strainz-store** — the store tools site: price match and "where competitors beat you", behind a Cloudflare Access email login.
 
-The data comes from your private **strainz-data** repo. The *Str@!nz Website Sync* bot updates it every hour from the board in Claude, so the bots keep working exactly as they do now.
+Every hour the *Str@!nz Website Sync* bot sends the board from Claude to the public site, which keeps it in Cloudflare KV storage. Both sites read it from there.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `worker.js` | The Worker: serves the page, `/api/data` (cached 10 min), and `/api/store/me` (checks the Access login) |
+| `worker.js` | The Worker: serves the page, `/api/data`, `/api/ingest` (where the bot sends data, needs the sync key) and `/api/store/me` (checks the store login) |
 | `public.html` | The public page |
 | `store.html` | The store tools page |
 | `wrangler.jsonc` | Settings for both sites. Edit the lines marked EDIT |
 
 ## Setup, from your phone
 
-### 1. Data repo
-1. github.com → **+** → **New repository** → name `strainz-data`, **Private**, tick **Add a README** → Create.
-2. **Add file → Create new file**, name it `store-users.json`, paste the contents of `store-users.example.json` with your email under `admins` → Commit.
+### 1. Storage
+Cloudflare → **Storage & Databases → KV → Create** → name it `strainz-data` → Create. Copy its **ID**.
 
-### 2. GitHub token (one token for the bot and the website)
-1. GitHub → your picture → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-2. Name `strainz`, expiration 1 year, **Repository access: Only select repositories → strainz-data**.
-3. **Permissions → Contents: Read and write** → Generate. Copy it.
-4. In Str@!nz (Claude) → ⚙️ **Admin → 🔗 Website sync** → paste it → **Save**. The next sync (every hour at :27) fills `strainz-data`. The same screen shows whether it worked.
-
-### 3. Code repo
-1. github.com → **New repository** → `strainz`, Private → Create.
+### 2. Code repo
+1. github.com → **+ → New repository** → `strainz`, Private → Create.
 2. **uploading an existing file** → upload `worker.js`, `public.html`, `store.html`, `wrangler.jsonc`, `README.md` → Commit.
+3. Open `wrangler.jsonc` → ✏️ edit → paste the KV ID in **both** places that say `PASTE_KV_NAMESPACE_ID`, and put your email under `admins` → Commit.
 
-### 4. Public site
-1. Cloudflare → **Workers & Pages → Create → Import a repository** → pick `strainz` → project name **strainz** → Deploy.
-2. The Worker → **Settings → Variables and Secrets → Add → Secret**: name `GITHUB_TOKEN`, value = the token → Deploy.
-3. Open `https://strainz.<your-subdomain>.workers.dev`. (If your subdomain isn't `dacut`, fix `STORE_URL` in `wrangler.jsonc`.)
+### 3. Public site
+1. Cloudflare → **Workers & Pages → Create → Import a repository** → `strainz` → project name **strainz** → Create and deploy.
+2. In Str@!nz (Claude) → ⚙️ **Admin → 🔗 Website sync** → check the address → **Make a new sync key** → **Copy**.
+3. Cloudflare → the **strainz** Worker → **Settings → Variables and Secrets → Add** → Type **Secret**, name `INGEST_KEY`, paste the key → Save.
+4. On claude.ai **in a web browser** → **Settings → Capabilities** → add `strainz.dacut.workers.dev` to the allowed domains. This lets the bot reach your site.
+5. Ask Claude to run the website sync (or wait for the next :27). Then open `https://strainz.dacut.workers.dev`.
 
-### 5. Store site
+### 4. Store site
 1. **Workers & Pages → Create → Import a repository** → `strainz` again → project name **strainz-store**.
-2. Under **Build settings**, set **Deploy command** to `npx wrangler deploy --env store` → Deploy.
-3. Add the same `GITHUB_TOKEN` secret to this Worker.
-4. This Worker → **Settings → Domains & Routes → workers.dev → Enable Cloudflare Access**. (First time, Cloudflare asks you to pick a Zero Trust team name and the Free plan.)
-5. **Manage Cloudflare Access**: copy the **Application Audience (AUD) tag**. Your team name is the part before `.cloudflareaccess.com`.
-6. On GitHub, edit `wrangler.jsonc` → under `env.store.vars` fill `ACCESS_TEAM` and `ACCESS_AUD` → Commit. Both sites redeploy.
-7. In the Access application's **policy**, Include → **Emails** → add your email and each paying store's manager.
+2. Under build settings, set **Deploy command** to `npx wrangler deploy --env store` → Create and deploy.
+3. This Worker → **Settings → Domains & Routes → workers.dev → Enable Cloudflare Access**. (The first time, Cloudflare asks you to pick a Zero Trust team name and the Free plan.)
+4. **Manage Cloudflare Access**: copy the **Application Audience (AUD) tag**. Your team name is the part before `.cloudflareaccess.com`.
+5. On GitHub, edit `wrangler.jsonc` → under `env.store.vars` fill `ACCESS_TEAM` and `ACCESS_AUD` → Commit. Both sites redeploy.
+6. In the Access application's **policy**, Include → **Emails** → add your email.
 
-### 6. Add a paying store
-1. Add their email to the Access policy (step 5.7).
-2. In `strainz-data/store-users.json`, add `"their@email.com": ["store-id"]` under `stores`, using an id from the table below.
-3. Send them the store site link. They sign in with a code emailed to them.
+### 5. Add a paying store
+1. Add the manager's email to the Access policy (4.6).
+2. In `wrangler.jsonc` under `STORE_USERS` → `stores`, add `"their@email.com": ["store-id"]` with an id from the table below → Commit.
+3. Send them `https://strainz-store.dacut.workers.dev`. They sign in with a code emailed to them.
 
 To remove a store, take their email out of both places.
+
+## Checking it
+`https://strainz.dacut.workers.dev/api/health` shows whether storage and the sync key are connected and when data last arrived.
 
 ## Store ids
 
@@ -99,6 +97,6 @@ To remove a store, take their email out of both places.
 | Weed Mart – New Buffalo | `weed-mart-new-buffalo` |
 
 ## Notes
-- Everything is on Cloudflare's and GitHub's free plans.
+- Cloudflare's free plan covers this: Workers, 1 GB of KV storage, and Access for up to 50 users.
 - Prices are copied from each store's online menu, so they can be a few days old. Both sites show when each menu was read.
 - Check JointCommerce's terms of use before you charge for data that comes from it.

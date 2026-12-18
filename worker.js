@@ -1,11 +1,11 @@
 // Str@!nz website — one Worker, two deployments:
-//   strainz        (MODE "public"): the free customer site
+//   strainz        (MODE "public"): the free customer site; also receives board data from the Str@!nz bots
 //   strainz-store  (MODE "store"):  the store tools site, behind Cloudflare Access
-// Data lives in a private GitHub repo (DATA_REPO) that the Str@!nz bots update.
+// Board data is kept in a Workers KV namespace (binding DATA), key "board".
 import publicPage from "./public.html";
 import storePage from "./store.html";
 
-const DATA_CACHE_SECONDS = 600; // how long the edge keeps a copy of the data (10 minutes)
+const DATA_CACHE_SECONDS = 300; // edge copy of the data (5 minutes); cleared on every sync
 
 export default {
   async fetch(request, env, ctx) {
@@ -13,11 +13,18 @@ export default {
     const mode = env.MODE === "store" ? "store" : "public";
     try {
       if (url.pathname === "/api/data") return await dataResponse(env, ctx);
+      if (url.pathname === "/api/ingest") {
+        if (mode !== "public") return json({ error: "Send data to the public site." }, 404);
+        return await ingest(request, env);
+      }
       if (url.pathname === "/api/store/me") {
         if (mode !== "store") return json({ error: "Store tools live on the store site." }, 404);
         return await storeMe(request, env);
       }
-      if (url.pathname === "/api/health") return json({ ok: true, mode });
+      if (url.pathname === "/api/health") {
+        const meta = env.DATA ? await env.DATA.get("meta", "json") : null;
+        return json({ ok: true, mode, kv: !!env.DATA, ingestKey: !!env.INGEST_KEY, data: meta });
+      }
       if (url.pathname === "/" || url.pathname === "/index.html") return page(mode === "store" ? storePage : publicPage, env, mode);
       if (url.pathname === "/store" || url.pathname === "/store/") {
         if (mode === "store") return Response.redirect(url.origin + "/", 302);
@@ -50,32 +57,50 @@ function page(html, env, mode) {
   });
 }
 
-// ---------- data from the private GitHub repo ----------
-async function githubFile(env, path) {
-  if (!env.GITHUB_TOKEN || !env.DATA_REPO) throw new Error("GITHUB_TOKEN or DATA_REPO is not set.");
-  const r = await fetch(`https://api.github.com/repos/${env.DATA_REPO}/contents/${path}`, {
-    headers: {
-      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-      Accept: "application/vnd.github.raw+json",
-      "User-Agent": "strainz-worker",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`GitHub ${path}: ${r.status}`);
-  return r.json();
-}
+// ---------- board data ----------
+const CACHE_KEY = "https://strainz-cache.internal/board-v2";
 
 async function dataResponse(env, ctx) {
   const cache = caches.default;
-  const key = new Request("https://strainz-cache.internal/data-v1");
+  const key = new Request(CACHE_KEY);
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
-  const [strains, stores, meta] = await Promise.all([githubFile(env, "strains.json"), githubFile(env, "stores.json"), githubFile(env, "meta.json")]);
-  const body = JSON.stringify({ updatedAt: meta && meta.updatedAt || null, strains: Array.isArray(strains) ? strains : [], stores: Array.isArray(stores) ? stores : [] });
+  if (!env.DATA) throw new Error("The DATA storage (KV) isn't connected.");
+  const body = (await env.DATA.get("board")) || JSON.stringify({ updatedAt: null, strains: [], stores: [] });
   const res = new Response(body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": `public, max-age=${DATA_CACHE_SECONDS}` } });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
+}
+
+function sameSecret(a, b) {
+  const x = new TextEncoder().encode(String(a)), y = new TextEncoder().encode(String(b));
+  if (x.length !== y.length || x.length === 0) return false;
+  let d = 0;
+  for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
+  return d === 0;
+}
+
+async function ingest(request, env) {
+  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+  if (!env.INGEST_KEY || String(env.INGEST_KEY).length < 24) return json({ error: "INGEST_KEY isn't set on this Worker." }, 503);
+  const auth = request.headers.get("authorization") || "";
+  const given = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!sameSecret(given, env.INGEST_KEY)) return json({ error: "Wrong sync key." }, 401);
+  if (!env.DATA) return json({ error: "The DATA storage (KV) isn't connected." }, 503);
+  let stream = request.body;
+  if ((request.headers.get("content-encoding") || "").toLowerCase() === "gzip") stream = stream.pipeThrough(new DecompressionStream("gzip"));
+  const text = await new Response(stream).text();
+  if (text.length > 20e6) return json({ error: "Too big." }, 413);
+  let d;
+  try { d = JSON.parse(text); } catch (e) { return json({ error: "Not valid JSON." }, 400); }
+  if (!d || !Array.isArray(d.strains) || !Array.isArray(d.stores)) return json({ error: "Expected {strains: [], stores: []}." }, 400);
+  const strains = d.strains.filter((s) => s && typeof s === "object" && typeof s.slug === "string" && typeof s.name === "string");
+  const stores = d.stores.filter((s) => s && typeof s === "object" && typeof s.id === "string" && typeof s.name === "string");
+  const updatedAt = typeof d.updatedAt === "string" ? d.updatedAt : new Date().toISOString();
+  await env.DATA.put("board", JSON.stringify({ updatedAt, strains, stores }));
+  await env.DATA.put("meta", JSON.stringify({ updatedAt, strains: strains.length, stores: stores.length, receivedAt: new Date().toISOString() }));
+  await caches.default.delete(new Request(CACHE_KEY));
+  return json({ ok: true, strains: strains.length, stores: stores.length });
 }
 
 // ---------- store login (Cloudflare Access) ----------
@@ -127,10 +152,16 @@ async function accessEmail(request, env) {
   return typeof payload.email === "string" ? payload.email.toLowerCase() : null;
 }
 
+function storeUsers(env) {
+  let u = env.STORE_USERS;
+  if (typeof u === "string") { try { u = JSON.parse(u); } catch (e) { u = {}; } }
+  return u && typeof u === "object" ? u : {};
+}
+
 async function storeMe(request, env) {
   const email = await accessEmail(request, env);
   if (!email) return json({ error: "Not signed in." }, 401);
-  const users = (await githubFile(env, "store-users.json")) || {};
+  const users = storeUsers(env);
   const admins = (users.admins || []).map((e) => String(e).toLowerCase());
   const map = {};
   Object.keys(users.stores || {}).forEach((e) => { map[e.toLowerCase()] = users.stores[e]; });
