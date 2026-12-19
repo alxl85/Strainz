@@ -1,5 +1,5 @@
-// Str@!nz website — one Worker, two deployments:
-//   strainz        (MODE "public"): the free customer site; also receives board data from the Str@!nz bots
+// BuffLow website — one Worker, two deployments:
+//   strainz        (MODE "public"): the free customer site; also receives board data from the BuffLow bots
 //   strainz-store  (MODE "store"):  the store tools site, behind Cloudflare Access
 // Board data is kept in a Workers KV namespace (binding DATA), key "board".
 import publicPage from "./public.html";
@@ -97,10 +97,14 @@ async function ingest(request, env) {
   const strains = d.strains.filter((s) => s && typeof s === "object" && typeof s.slug === "string" && typeof s.name === "string");
   const stores = d.stores.filter((s) => s && typeof s === "object" && typeof s.id === "string" && typeof s.name === "string");
   const updatedAt = typeof d.updatedAt === "string" ? d.updatedAt : new Date().toISOString();
-  await env.DATA.put("board", JSON.stringify({ updatedAt, strains, stores }));
-  await env.DATA.put("meta", JSON.stringify({ updatedAt, strains: strains.length, stores: stores.length, receivedAt: new Date().toISOString() }));
+  const b = d.brand && typeof d.brand === "object" ? d.brand : {};
+  const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+  const brand = { email: str(b.email, 120), plusPrice: str(b.plusPrice, 40), storePrice: str(b.storePrice, 40), plusOpen: b.plusOpen === true };
+  const products = (Array.isArray(d.products) ? d.products : []).filter((p) => p && typeof p === "object" && typeof p.id === "string" && typeof p.store === "string" && Array.isArray(p.items));
+  await env.DATA.put("board", JSON.stringify({ updatedAt, strains, stores, brand, products }));
+  await env.DATA.put("meta", JSON.stringify({ updatedAt, strains: strains.length, stores: stores.length, products: products.reduce((n, p) => n + p.items.length, 0), receivedAt: new Date().toISOString() }));
   await caches.default.delete(new Request(CACHE_KEY));
-  return json({ ok: true, strains: strains.length, stores: stores.length });
+  return json({ ok: true, strains: strains.length, stores: stores.length, products: products.reduce((n, p) => n + p.items.length, 0) });
 }
 
 // ---------- store login (Cloudflare Access) ----------

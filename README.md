@@ -1,11 +1,11 @@
-# Str@!nz website
+# BuffLow website
 
 Two sites from this one repo, both on Cloudflare's free plan:
 
 - **strainz** — the public site for shoppers: strain board, research, new drops, deals, where to buy. No login.
 - **strainz-store** — the store tools site: price match and "where competitors beat you", behind a Cloudflare Access email login.
 
-Every hour the *Str@!nz Website Sync* bot sends the board from Claude to the public site, which keeps it in Cloudflare KV storage. Both sites read it from there.
+Every hour the *BuffLow Website Sync* bot sends the board from Claude to the public site, which keeps it in Cloudflare KV storage. Both sites read it from there.
 
 ## Files
 
@@ -28,7 +28,7 @@ Cloudflare → **Storage & Databases → KV → Create** → name it `strainz-da
 
 ### 3. Public site
 1. Cloudflare → **Workers & Pages → Create → Import a repository** → `strainz` → project name **strainz** → Create and deploy.
-2. In Str@!nz (Claude) → ⚙️ **Admin → 🔗 Website sync** → check the address → **Make a new sync key** → **Copy**.
+2. In BuffLow (Claude) → ⚙️ **Admin → 🔗 Website sync** → check the address → **Make a new sync key** → **Copy**.
 3. Cloudflare → the **strainz** Worker → **Settings → Variables and Secrets → Add** → Type **Secret**, name `INGEST_KEY`, paste the key → Save.
 4. On claude.ai **in a web browser** → **Settings → Capabilities** → add `strainz.dacut.workers.dev` to the allowed domains. This lets the bot reach your site.
 5. Ask Claude to run the website sync (or wait for the next :27). Then open `https://strainz.dacut.workers.dev`.
